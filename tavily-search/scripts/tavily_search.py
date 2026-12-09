@@ -6,6 +6,7 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
+from typing import Callable, Optional
 
 TAVILY_URL = "https://api.tavily.com/search"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -139,6 +140,8 @@ def tavily_search(
     exclude_domains=None,
     country=None,
     timeout=30,
+    *,
+    _transport: Optional[Callable[[dict], dict]] = None,
 ):
     query = query.strip()
     if not query:
@@ -148,9 +151,10 @@ def tavily_search(
             "Country boosting is available only for the general topic"
         )
 
-    key = load_key()
-    if not key:
-        raise TavilySearchError("Missing TAVILY_API_KEY environment variable")
+    if _transport is None:
+        key = load_key()
+        if not key:
+            raise TavilySearchError("Missing TAVILY_API_KEY environment variable")
 
     payload = {
         "query": query,
@@ -172,18 +176,24 @@ def tavily_search(
     if country:
         payload["country"] = country
 
-    request = urllib.request.Request(
-        TAVILY_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Accept": "application/json",
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "User-Agent": USER_AGENT,
-        },
-        method="POST",
-    )
-    response = _request_json(request, timeout)
+    if _transport is None:
+        request = urllib.request.Request(
+            TAVILY_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Accept": "application/json",
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "User-Agent": USER_AGENT,
+            },
+            method="POST",
+        )
+        response = _request_json(request, timeout)
+    else:
+        # Private hosted function boundary: the native parent owns all HTTP and keys.
+        response = _transport(payload)
+        if not isinstance(response, dict):
+            raise TavilySearchError("Hosted transport returned an unexpected response")
 
     output = {"query": query, "answer": response.get("answer"), "results": []}
     for result in (response.get("results") or [])[:max_results]:
